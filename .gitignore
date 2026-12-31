@@ -1,0 +1,8 @@
+src-tauri/target/
+src-tauri/gen/
+dist/
+_probe*.mjs
+_*.json
+__pycache__/
+.tmp/
+*.log

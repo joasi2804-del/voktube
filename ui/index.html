@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>vokTube</title>
+  <link rel="preconnect" href="https://www.youtube.com">
+  <link rel="preconnect" href="https://i.ytimg.com">
+  <link rel="preconnect" href="https://www.gstatic.com">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V20a.9.9 0 0 1-.9.9h-4.6v-6.4H9v6.4H4.4a.9.9 0 0 1-.9-.9z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.2 16.2 20.5 20.5"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.4 2"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6.2 3.5h11.6a.9.9 0 0 1 .9.9V20.5L12 16.2 5.3 20.5V4.4a.9.9 0 0 1 .9-.9z"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.3S3.7 15.4 3.7 9.4A4.6 4.6 0 0 1 12 6.2a4.6 4.6 0 0 1 8.3 3.2c0 6-8.3 10.9-8.3 10.9z"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M3.5 6.5h2M8.5 6.5h12M3.5 12h2M8.5 12h12M3.5 17.5h2M8.5 17.5h12"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h8M16.5 7.5H20M4 16.5h3.5M12 16.5H20"/><circle cx="14.2" cy="7.5" r="2.3"/><circle cx="9.7" cy="16.5" r="2.3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6L19.3 12z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8.6 8.6M18.5 13.8V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1h5.2"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.6a4.6 4.6 0 0 0 6.9.5l2.6-2.6a4.6 4.6 0 0 0-6.5-6.5l-1.5 1.5M13.8 10.4a4.6 4.6 0 0 0-6.9-.5l-2.6 2.6a4.6 4.6 0 0 0 6.5 6.5l1.5-1.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.8h16M9.8 10.6v6.4M14.2 10.6v6.4M6.5 6.8l.9 13.2h9.2l.9-13.2M9.4 6.8V3.8h5.2v3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6 10 17.6 19.2 7.2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11.2a8 8 0 0 0-14.6-4.2M4.2 4v4.2H8.4M4 12.8a8 8 0 0 0 14.6 4.2M19.8 20v-4.2h-4.2"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6.5 9.2 12 14.7l5.5-5.5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 20.2a7.2 7.2 0 0 1 14.4 0"/></symbol>
+    <symbol id="i-feed" viewBox="0 0 24 24"><path d="M5 19h.01M5 11.5a7.5 7.5 0 0 1 7.5 7.5M5 5a14 14 0 0 1 14 14"/></symbol>
+    <symbol id="i-theater" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M10 9.2v5.6l5-2.8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M8.5 8.5V5.8a1 1 0 0 1 1-1h8.7a1 1 0 0 1 1 1v8.7a1 1 0 0 1-1 1h-2.7"/><rect x="4" y="8.8" width="11.2" height="11.2" rx="1.2"/></symbol>
+  </svg>
+
+  <div id="app">
+    <div class="cover-backdrop" id="cover-backdrop" aria-hidden="true">
+      <div class="cover-layer" id="cover-layer-a"></div>
+      <div class="cover-layer" id="cover-layer-b"></div>
+      <div class="cover-veil"></div>
+    </div>
+    <div class="ambient" aria-hidden="true">
+      <i class="ambient-blob b1"></i>
+      <i class="ambient-blob b2"></i>
+      <i class="ambient-blob b3"></i>
+      <i class="ambient-veil"></i>
+    </div>
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.4 5.4v13.2L19.4 12z"/></svg>
+        <span class="brand-name" data-tauri-drag-region>vokTube</span>
+        <span class="brand-tag">rust</span>
+      </div>
+      <div class="titlebar-spacer" data-tauri-drag-region></div>
+      <div class="window-controls">
+        <button id="win-min" type="button" title="Свернуть" aria-label="Свернуть"><svg class="icon"><use href="#i-minimize"/></svg></button>
+        <button id="win-max" type="button" title="Развернуть" aria-label="Развернуть"><svg class="icon"><use href="#i-maximize"/></svg></button>
+        <button id="win-close" type="button" title="Закрыть" aria-label="Закрыть"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <nav class="nav" aria-label="Основная навигация">
+          <button class="nav-item" type="button" data-nav="home"><svg class="icon nav-icon"><use href="#i-home"/></svg><span>Главная</span></button>
+          <button class="nav-item" type="button" data-nav="search"><svg class="icon nav-icon"><use href="#i-search"/></svg><span>Поиск</span></button>
+        </nav>
+
+        <div class="nav-label">Библиотека</div>
+        <nav class="nav" aria-label="Библиотека">
+          <button class="nav-item" type="button" data-nav="later"><svg class="icon nav-icon"><use href="#i-bookmark"/></svg><span>Смотреть позже</span></button>
+          <button class="nav-item" type="button" data-nav="liked"><svg class="icon nav-icon"><use href="#i-heart"/></svg><span>Понравившиеся</span></button>
+          <button class="nav-item" type="button" data-nav="history"><svg class="icon nav-icon"><use href="#i-history"/></svg><span>История</span></button>
+        </nav>
+
+        <div class="nav-label">Просмотр</div>
+        <nav class="nav" aria-label="Просмотр">
+          <button class="nav-item" type="button" data-nav="subs" hidden><svg class="icon nav-icon"><use href="#i-feed"/></svg><span>Подписки</span></button>
+          <button class="nav-item" type="button" data-nav="queue"><svg class="icon nav-icon"><use href="#i-queue"/></svg><span>Очередь</span><span class="nav-badge" id="nav-queue-count" hidden>0</span></button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+        <button class="account-chip" type="button" id="account-chip" title="Аккаунт Google">
+          <span class="account-avatar" id="account-avatar"><svg class="icon"><use href="#i-user"/></svg></span>
+          <span class="account-text">
+            <span class="account-name" id="account-name">Войти в Google</span>
+            <span class="account-sub" id="account-sub">Привязать аккаунт</span>
+          </span>
+        </button>
+        <nav class="nav" aria-label="Настройки">
+          <button class="nav-item" type="button" data-nav="settings"><svg class="icon nav-icon"><use href="#i-settings"/></svg><span>Настройки</span></button>
+        </nav>
+        <div class="sidebar-foot">vokTube <span>0.3.6</span></div>
+      </aside>
+
+      <div class="main">
+        <div class="topbar">
+          <form id="search-form" class="searchbox" autocomplete="off" role="search">
+            <svg class="icon search-ico"><use href="#i-search"/></svg>
+            <input id="search-input" type="text" placeholder="Поиск видео или ссылка YouTube" spellcheck="false" aria-label="Поиск видео на YouTube">
+            <button id="search-clear" class="search-clear" type="button" title="Очистить" aria-label="Очистить" hidden><svg class="icon"><use href="#i-x"/></svg></button>
+            <kbd id="search-kbd">Ctrl K</kbd>
+            <div id="suggest" class="suggest" hidden></div>
+          </form>
+        </div>
+        <main id="view" class="view" tabindex="-1"></main>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
