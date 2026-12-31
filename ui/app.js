@@ -286,6 +286,7 @@ async function loadMoreHomeFeed() {
 function applyTheme() {
   const theme = state.settings.theme === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme;
+  applyAppearance();
   if (invokeTauri) call('set_window_theme', { theme }).catch(() => {});
 }
 
@@ -312,10 +313,12 @@ function navigate(view) {
   if (state.view.name === 'watch' && view.name !== 'watch') {
     flushProgress();
     destroyPlayer();
+    const wasFullscreen = state.appFullscreen;
     state.appFullscreen = false;
     viewEl.style.overflow = '';
     const appEl = document.getElementById('app');
     if (appEl) appEl.classList.remove('local-fs');
+    if (wasFullscreen) setWindowFullscreen(false);
   }
   state.backTo = null;
   state.viewToken++;
@@ -742,6 +745,76 @@ function viewQueue() {
 function viewSettings() {
   const theme = state.settings.theme === 'light' ? 'light' : 'dark';
   const auto = state.settings.autoplay === '1';
+  const accent = /^#[0-9a-f]{6}$/i.test(state.settings.accent || '') ? state.settings.accent : '';
+  const transparency = clampInt(state.settings.transparency, 0, 100, 67);
+  const bgMode = state.settings.bgMode === 'color' || state.settings.bgMode === 'image' ? state.settings.bgMode : 'default';
+  const bgColor = /^#[0-9a-f]{6}$/i.test(state.settings.bgColor || '') ? state.settings.bgColor : '#161618';
+  const bgImage = /^data:image\//.test(state.settings.bgImage || '') ? state.settings.bgImage : '';
+  const sidebarWidth = clampInt(state.settings.sidebarWidth, 180, 300, 224);
+  const density = ['compact', 'normal', 'roomy'].includes(state.settings.density) ? state.settings.density : 'normal';
+  const uiScale = clampInt(state.settings.uiScale, 85, 125, 100);
+  const ACCENTS = [
+    { value: '', name: 'Стандартный', swatch: theme === 'light' ? '#6b6b6b' : '#8f8f8f' },
+    { value: '#ff5b49', name: 'Янтарь', swatch: '#ff5b49' },
+    { value: '#4f8cff', name: 'Синий', swatch: '#4f8cff' },
+    { value: '#37c27a', name: 'Зелёный', swatch: '#37c27a' },
+    { value: '#b46bff', name: 'Фиолетовый', swatch: '#b46bff' },
+    { value: '#ff7a9c', name: 'Розовый', swatch: '#ff7a9c' },
+  ];
+  const swatches = ACCENTS.map((c) => `<button type="button" class="swatch${accent === c.value ? ' active' : ''}" style="--sw:${c.swatch}" title="${esc(c.name)}" aria-label="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('');
+  const segBtn = (action, value, label, current) => `<button type="button" class="${current === value ? 'active' : ''}" data-action="${action}" data-value="${value}">${label}</button>`;
+  const accentRows = `
+      <div class="setting-row">
+        <div><div class="setting-name">Акцентный цвет</div><div class="setting-hint">Цвет активных элементов, переключателей и индикаторов. «Стандартный» — как в выбранной теме.</div></div>
+        <div class="colors">${swatches}<input class="color-input" type="color" value="${accent || '#8f8f8f'}" data-setting="accent" title="Свой цвет" aria-label="Свой акцентный цвет"></div>
+      </div>
+      <div class="setting-row">
+        <div><div class="setting-name">Прозрачность стекла</div><div class="setting-hint">Сильнее — больше видно фон (рабочий стол или свой фон) сквозь панели. Для фоновой картинки от значения зависят и размытие (0–32 px), и приглушение яркости: размытие растёт — яркость фона снижается (до −35%), поэтому фон не засвечивается.</div></div>
+        <div class="setting-controls"><input class="range" type="range" min="0" max="100" step="1" value="${transparency}" data-setting="transparency" aria-label="Прозрачность стекла"><span class="range-val">${transparency}%</span></div>
+      </div>`;
+  const bgPanel = `
+    <section class="panel">
+      <h2>Фон</h2>
+      <div class="setting-row">
+        <div><div class="setting-name">Фон приложения</div><div class="setting-hint">«Стандартный» — системный Acrylic (размытый рабочий стол) и стекло. «Цвет» или «Картинка» — свой фон под панелями.</div></div>
+        <div class="segmented" role="group" aria-label="Фон">
+          ${segBtn('set-bg-mode', 'default', 'Стандартный', bgMode)}${segBtn('set-bg-mode', 'color', 'Цвет', bgMode)}${segBtn('set-bg-mode', 'image', 'Картинка', bgMode)}
+        </div>
+      </div>${bgMode === 'color' ? `
+      <div class="setting-row">
+        <div><div class="setting-name">Цвет фона</div><div class="setting-hint">Однотонный фон под стеклянными панелями.</div></div>
+        <input class="color-input" type="color" value="${bgColor}" data-setting="bgColor" aria-label="Цвет фона">
+      </div>` : ''}${bgMode === 'image' ? `
+      <div class="setting-row">
+        <div><div class="setting-name">Картинка фона</div><div class="setting-hint">${bgImage ? 'Картинка сохранена — можно выбрать другую.' : 'Выберите изображение (JPG, PNG, WebP). Оно масштабируется до 1920 px и сохраняется в базе приложения.'}</div></div>
+        <div class="setting-file">
+          ${bgImage ? `<div class="bg-preview" style="background-image:url('${bgImage}')"></div>` : ''}
+          <label class="btn ghost small file-btn">${bgImage ? 'Заменить…' : 'Выбрать файл…'}<input class="file-input" type="file" accept="image/*" data-role="bg-file"></label>
+        </div>
+      </div>` : ''}
+    </section>`;
+  const layoutPanel = `
+    <section class="panel">
+      <h2>Раскладка</h2>
+      <div class="setting-row">
+        <div><div class="setting-name">Ширина боковой панели</div><div class="setting-hint">От 180 до 300 px (в узком окне панель сворачивается в значки).</div></div>
+        <div class="setting-controls"><input class="range" type="range" min="180" max="300" step="2" value="${sidebarWidth}" data-setting="sidebarWidth" aria-label="Ширина боковой панели"><span class="range-val">${sidebarWidth} px</span></div>
+      </div>
+      <div class="setting-row">
+        <div><div class="setting-name">Плотность карточек</div><div class="setting-hint">Размер карточек видео в сетке: «Плотнее» — больше на экране.</div></div>
+        <div class="segmented" role="group" aria-label="Плотность карточек">
+          ${segBtn('set-density', 'compact', 'Плотнее', density)}${segBtn('set-density', 'normal', 'Обычно', density)}${segBtn('set-density', 'roomy', 'Крупнее', density)}
+        </div>
+      </div>
+      <div class="setting-row">
+        <div><div class="setting-name">Масштаб интерфейса</div><div class="setting-hint">Масштаб всего интерфейса приложения (85–125 %).</div></div>
+        <div class="setting-controls"><input class="range" type="range" min="85" max="125" step="5" value="${uiScale}" data-setting="uiScale" aria-label="Масштаб интерфейса"><span class="range-val">${uiScale}%</span></div>
+      </div>
+      <div class="setting-row">
+        <div><div class="setting-name">Сбросить оформление</div><div class="setting-hint">Вернуть тёмную тему, стандартный акцент, прозрачность, фон и раскладку.</div></div>
+        <button class="btn ghost small" type="button" data-action="reset-appearance">Сбросить</button>
+      </div>
+    </section>`;
   return `<div class="view-head"><div><h1 class="view-title">Настройки</h1><p class="view-sub">Параметры интерфейса и воспроизведения.</p></div></div>
   <div class="settings">
     ${accountPanelHtml()}
@@ -754,7 +827,10 @@ function viewSettings() {
           <button type="button" class="${theme === 'light' ? 'active' : ''}" data-action="set-theme" data-value="light">Светлая</button>
         </div>
       </div>
+      ${accentRows}
     </section>
+    ${bgPanel}
+    ${layoutPanel}
     <section class="panel">
       <h2>Воспроизведение</h2>
       <div class="setting-row">
@@ -764,7 +840,7 @@ function viewSettings() {
     </section>
     <section class="panel">
       <h2>О приложении</h2>
-      <p class="about-line"><b>vokTube 0.3.6</b> — настольный плеер YouTube. Интерфейс и логика написаны на Rust (Tauri 2 + SQLite), поиск идёт через веб-эндпоинт YouTube, а воспроизведение — через официальный встроенный проигрыватель YouTube. Вход в Google необязателен: без него доступны поиск, история, «Смотреть позже», «Понравившиеся» и очередь; после быстрого входа появляются персональные рекомендации и подписки, а расширенная OAuth-привязка добавляет ваши плейлисты и кнопку «Подписаться».</p>
+      <p class="about-line"><b>vokTube 0.4.2</b> — настольный плеер YouTube. Интерфейс и логика написаны на Rust (Tauri 2 + SQLite), поиск идёт через веб-эндпоинт YouTube, а воспроизведение — через официальный встроенный проигрыватель YouTube. Вход в Google необязателен: без него доступны поиск, история, «Смотреть позже», «Понравившиеся» и очередь; после быстрого входа появляются персональные рекомендации и подписки, а расширенная OAuth-привязка добавляет ваши плейлисты и кнопку «Подписаться».</p>
       <p class="about-line">База данных</p>
       <div class="about-path">${esc(state.dbPath || '—')}</div>
     </section>
@@ -1571,10 +1647,12 @@ async function openVideo(input) {
   state.videoState = null;
   state.subscribed = null;
   state.subBusy = false;
+  const wasFullscreenReset = state.appFullscreen;
   state.appFullscreen = false;
   viewEl.style.overflow = '';
   const appElReset = document.getElementById('app');
   if (appElReset) appElReset.classList.remove('local-fs');
+  if (wasFullscreenReset) setWindowFullscreen(false);
   state.videoEnded = false;
   state.related = [];
   state.relatedLoading = true;
@@ -1811,7 +1889,19 @@ function toggleTheater() {
   call('setting_set', { key: 'theater', value: state.theater ? '1' : '0' }).catch(() => {});
 }
 
-/** Local fullscreen: the player fills the app window (not the monitor). */
+/** Window-level fullscreen toggle: in player fullscreen the app window must cover
+ *  the whole monitor so the Windows taskbar disappears; our own layout stays. */
+function setWindowFullscreen(on) {
+  try {
+    const tauriWindow = window.__TAURI__ && window.__TAURI__.window;
+    if (!tauriWindow) return;
+    const p = tauriWindow.getCurrentWindow().setFullscreen(!!on);
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) { /* window API unavailable */ }
+}
+
+/** Fullscreen player: the player fills the app window; the window itself goes
+ *  borderless fullscreen on the monitor (taskbar hidden), video stays 16:9. */
 function toggleLocalFullscreen() {
   if (state.view.name !== 'watch') return;
   state.appFullscreen = !state.appFullscreen;
@@ -1832,6 +1922,7 @@ function toggleLocalFullscreen() {
   viewEl.style.overflow = state.appFullscreen ? 'hidden' : '';
   const appEl = document.getElementById('app');
   if (appEl) appEl.classList.toggle('local-fs', state.appFullscreen);
+  setWindowFullscreen(state.appFullscreen);
 }
 
 async function openCurrentExternal() {
@@ -1857,6 +1948,217 @@ async function toggleAutoplay() {
   state.settings.autoplay = next;
   try { await call('setting_set', { key: 'autoplay', value: next }); } catch (e) { /* ignore */ }
   render();
+}
+
+/* ----------------------------------------------------- customization (0.4) */
+
+function clampInt(value, min, max, fallback) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || ''));
+  if (!m) return null;
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function mixHex(a, b, t) {
+  const A = hexToRgb(a);
+  const B = hexToRgb(b);
+  if (!A || !B) return a;
+  const c = A.map((v, i) => Math.round(v + (B[i] - v) * t));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+/** Applies accent, glass transparency, own background, sidebar width, card
+ *  density and UI scale from state.settings. Pure DOM/CSS — no re-render. */
+function applyAppearance() {
+  const root = document.documentElement;
+  const s = state.settings || {};
+  const light = root.dataset.theme === 'light';
+
+  // accent colour (empty = theme default)
+  const accent = /^#[0-9a-f]{6}$/i.test(s.accent || '') ? s.accent : '';
+  const accentVars = ['--accent', '--accent-solid', '--accent-solid-hover', '--accent-soft', '--accent-border'];
+  if (accent) {
+    const rgb = hexToRgb(accent);
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-solid', mixHex(accent, '#000000', 0.16));
+    root.style.setProperty('--accent-solid-hover', mixHex(accent, '#ffffff', 0.14));
+    root.style.setProperty('--accent-soft', `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${light ? 0.13 : 0.16})`);
+    root.style.setProperty('--accent-border', `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.46)`);
+  } else {
+    accentVars.forEach((v) => root.style.removeProperty(v));
+  }
+
+  // glass transparency: 0..100 -> --t .60..1.05 (higher = more see-through)
+  const tr = clampInt(s.transparency, 0, 100, 67);
+  root.style.setProperty('--t', (0.6 + (tr / 100) * 0.45).toFixed(3));
+
+  // own background (colour or image) behind the glass
+  const bgEl = document.getElementById('custom-bg');
+  const mode = s.bgMode === 'color' || s.bgMode === 'image' ? s.bgMode : 'default';
+  const img = /^data:image\//.test(s.bgImage || '') ? s.bgImage : '';
+  const color = /^#[0-9a-f]{6}$/i.test(s.bgColor || '') ? s.bgColor : '#161618';
+  let active = false;
+  if (bgEl) {
+    if (mode === 'image' && img) {
+      // The photo is blurred, and the blur radius follows the glass
+      // transparency: the clearer the glass, the stronger the blur.
+      bgEl.style.backgroundColor = 'transparent';
+      bgEl.style.setProperty('--bg-image', 'url("' + img + '")');
+      bgEl.style.setProperty('--bg-blur', (tr * 0.32).toFixed(1) + 'px');
+      // Compensate the glow of a blurred photo: the blurrier it gets, the more
+      // its brightness is pulled down (100% -> -35%, 67% -> -23%, 0% -> 0%),
+      // so the background does not get brighter as the blur grows.
+      bgEl.style.setProperty('--bg-dim', (1 - (tr / 100) * 0.35).toFixed(3));
+      active = true;
+    } else if (mode === 'color') {
+      bgEl.style.removeProperty('--bg-image');
+      bgEl.style.removeProperty('--bg-blur');
+      bgEl.style.removeProperty('--bg-dim');
+      bgEl.style.backgroundColor = color;
+      active = true;
+    } else {
+      bgEl.style.removeProperty('--bg-image');
+      bgEl.style.removeProperty('--bg-blur');
+      bgEl.style.removeProperty('--bg-dim');
+      bgEl.style.backgroundColor = 'transparent';
+    }
+  }
+  root.classList.toggle('has-custom-bg', active);
+
+  // layout: sidebar width, card density, whole-UI zoom
+  root.style.setProperty('--sb-w', clampInt(s.sidebarWidth, 180, 300, 224) + 'px');
+  root.dataset.density = ['compact', 'normal', 'roomy'].includes(s.density) ? s.density : 'normal';
+  try {
+    const wv = window.__TAURI__ && window.__TAURI__.webview;
+    if (wv && wv.getCurrentWebview) {
+      const cur = wv.getCurrentWebview();
+      if (cur && cur.setZoom) {
+        const p = cur.setZoom(clampInt(s.uiScale, 85, 125, 100) / 100);
+        if (p && p.catch) p.catch(() => {});
+      }
+    }
+  } catch (e) { /* zoom is optional */ }
+}
+
+const settingSaveTimers = {};
+/** Saves a setting from a live control (slider/colour picker) with debounce. */
+function saveSetting(key, value) {
+  state.settings[key] = value;
+  clearTimeout(settingSaveTimers[key]);
+  settingSaveTimers[key] = setTimeout(() => {
+    call('setting_set', { key, value }).catch(() => {});
+  }, 200);
+}
+
+async function saveSettingNow(key, value) {
+  state.settings[key] = value;
+  try { await call('setting_set', { key, value }); } catch (e) { /* ignore */ }
+}
+
+function handleSettingInput(el) {
+  const key = el.dataset.setting;
+  if (!key) return;
+  let value = el.value;
+  if (key === 'transparency') value = String(clampInt(value, 0, 100, 67));
+  else if (key === 'sidebarWidth') value = String(clampInt(value, 180, 300, 224));
+  else if (key === 'uiScale') value = String(clampInt(value, 85, 125, 100));
+  else if (key === 'accent') value = /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+  else if (key === 'bgColor') value = /^#[0-9a-f]{6}$/i.test(value) ? value : '#161618';
+  else return;
+  saveSetting(key, value);
+  applyAppearance();
+  const row = el.closest('.setting-row');
+  const val = row && row.querySelector('.range-val');
+  if (val) val.textContent = key === 'sidebarWidth' ? value + ' px' : value + '%';
+}
+
+async function setAccent(value) {
+  const hex = /^#[0-9a-f]{6}$/i.test(value || '') ? value : '';
+  await saveSettingNow('accent', hex);
+  applyAppearance();
+  render();
+}
+
+async function setBgMode(mode) {
+  const m = mode === 'color' || mode === 'image' ? mode : 'default';
+  await saveSettingNow('bgMode', m);
+  applyAppearance();
+  render();
+}
+
+async function setDensity(value) {
+  const d = ['compact', 'normal', 'roomy'].includes(value) ? value : 'normal';
+  await saveSettingNow('density', d);
+  applyAppearance();
+  render();
+}
+
+/** Reads an image file, downscales it to <= 1920 px and returns a JPEG data URL. */
+function imageToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const max = 1920;
+        const scale = Math.min(1, max / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+        const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+        const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#111112';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        reject(e);
+      }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')); };
+    img.src = url;
+  });
+}
+
+async function onBackgroundFile(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type || '')) { toast('Нужен файл изображения (JPG, PNG, WebP)', 'error'); return; }
+  try {
+    toast('Готовим фон…');
+    const dataUrl = await imageToDataUrl(file);
+    state.settings.bgImage = dataUrl;
+    state.settings.bgMode = 'image';
+    applyAppearance();
+    await saveSettingNow('bgImage', dataUrl);
+    await saveSettingNow('bgMode', 'image');
+    render();
+    toast('Фон обновлён');
+  } catch (e) {
+    toast('Не удалось загрузить изображение', 'error');
+  }
+}
+
+async function resetAppearance() {
+  const defaults = {
+    theme: 'dark', accent: '', transparency: '67', bgMode: 'default', bgColor: '#161618',
+    bgImage: '', sidebarWidth: '224', density: 'normal', uiScale: '100',
+  };
+  for (const key of Object.keys(defaults)) {
+    const value = defaults[key];
+    state.settings[key] = value;
+    try { await call('setting_set', { key, value }); } catch (e) { /* ignore */ }
+  }
+  applyTheme();
+  render();
+  toast('Оформление сброшено');
 }
 
 async function clearHistoryWithConfirm() {
@@ -1947,6 +2249,10 @@ async function handleAction(action, el) {
     case 'play-queue': if (rowId != null) playQueueRow(rowId); break;
     case 'queue-remove': if (rowId != null) removeQueueRow(rowId); break;
     case 'set-theme': setTheme(el.dataset.value); break;
+    case 'set-accent': setAccent(el.dataset.value || ''); break;
+    case 'set-bg-mode': setBgMode(el.dataset.value); break;
+    case 'set-density': setDensity(el.dataset.value); break;
+    case 'reset-appearance': resetAppearance(); break;
     case 'toggle-autoplay': toggleAutoplay(); break;
     case 'subs-tab': state.subs.tab = el.dataset.tab === 'channels' ? 'channels' : 'feed'; render(); break;
     case 'retry-subs': loadSubs(true); break;
@@ -2156,6 +2462,25 @@ function bindEvents() {
     if (e.target.closest('button')) return;
     const target = e.target.closest('[data-video-id]');
     if (target) openVideoById(target.dataset.videoId);
+  });
+
+  /* appearance controls in the settings view (sliders, colour pickers, file) */
+  viewEl.addEventListener('input', (e) => {
+    const el = e.target.closest('[data-setting]');
+    if (el) handleSettingInput(el);
+  });
+  viewEl.addEventListener('change', (e) => {
+    const fileEl = e.target.closest('[data-role="bg-file"]');
+    if (fileEl) {
+      const f = fileEl.files && fileEl.files[0];
+      if (f) onBackgroundFile(f);
+      return;
+    }
+    const el = e.target.closest('[data-setting]');
+    if (el) {
+      handleSettingInput(el);
+      if (el.dataset.setting === 'accent') render();
+    }
   });
 
   /* infinite scroll: load the next page when the end of the list is near */

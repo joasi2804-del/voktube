@@ -2676,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "rusttube"
-version = "0.3.6"
+version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
  "rand 0.8.8",

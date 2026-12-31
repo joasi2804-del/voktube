@@ -1,6 +1,6 @@
 [package]
 name = "rusttube"
-version = "0.3.6"
+version = "0.4.2"
 description = "vokTube - a desktop YouTube player written in Rust"
 authors = ["vokTube"]
 edition = "2021"
