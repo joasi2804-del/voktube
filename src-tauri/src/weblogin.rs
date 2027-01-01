@@ -27,11 +27,17 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = Url::parse("https://www.youtube.com/").map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(app, WEB_WINDOW, WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(app, WEB_WINDOW, WebviewUrl::External(url))
         .title("YouTube — аккаунт")
         .inner_size(1180.0, 800.0)
         .min_inner_size(480.0, 560.0)
-        .center()
+        .center();
+    // Same WebView2 options as the main window — otherwise creating this
+    // webview fails with ERROR_INVALID_STATE (0x8007139F).
+    if let Some(args) = crate::main_browser_args(app) {
+        builder = builder.additional_browser_args(&args);
+    }
+    builder
         .build()
         .map_err(|e| format!("Не удалось открыть окно YouTube: {e}"))?;
     Ok(())

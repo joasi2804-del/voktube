@@ -352,6 +352,21 @@ async fn web_channel_videos(channel_id: String) -> Result<google::CollectionPage
     yt::web_channel_videos(&channel_id).await
 }
 
+/// WebView2 browser arguments configured for the main window.
+///
+/// Every other webview created at runtime (mini player, YouTube login window)
+/// MUST use exactly the same arguments: WebView2 fails with
+/// ERROR_INVALID_STATE (0x8007139F) when a second environment is created in the
+/// same user-data folder with different options.
+pub(crate) fn main_browser_args(app: &tauri::AppHandle) -> Option<String> {
+    app.config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone())
+}
+
 // ------------------------------------------------------------- mini player (PiP)
 
 #[derive(Clone, serde::Serialize)]
@@ -394,13 +409,7 @@ async fn mini_open(
     // The mini webview must use exactly the same WebView2 browser arguments as
     // the main window: WebView2 refuses to create a second environment in the
     // same user-data folder with different options (ERROR_INVALID_STATE).
-    let browser_args = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .and_then(|w| w.additional_browser_args.clone());
+    let browser_args = main_browser_args(&app);
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "mini",
