@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vokTube — мини-плеер</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; user-select: none; color: #f1f1ef; font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+  #wrap { position: relative; width: 100vw; height: 100vh; background: #000; overflow: hidden; }
+  #player { position: absolute; inset: 0; }
+  #player iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+  #catch { position: absolute; inset: 0; z-index: 2; cursor: pointer; }
+  #ui { position: absolute; inset: 0; z-index: 3; opacity: 0; transition: opacity 0.18s ease; pointer-events: none; }
+  #wrap.controls #ui { opacity: 1; }
+  #top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px 16px; background: linear-gradient(rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0)); }
+  #title { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+  #bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 16px 8px 7px; background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.74)); font-size: 11.5px; }
+  #wrap.controls #top, #wrap.controls #bottom { pointer-events: auto; }
+  .btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; background: rgba(20, 20, 22, 0.62); color: #f1f1ef; cursor: pointer; font-size: 13px; line-height: 1; }
+  .btn:hover { background: rgba(64, 64, 70, 0.92); }
+  #time { color: #ececeb; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+  #rate { margin-left: auto; padding-right: 4px; color: #d0d0ce; font-weight: 650; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+  #msg { position: absolute; inset: 0; z-index: 4; display: none; align-items: center; justify-content: center; padding: 22px; text-align: center; background: #0b0b0d; color: #cfcfcd; font-size: 13px; line-height: 1.5; }
+  #msg.show { display: flex; }
+  #hint { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 10px; text-align: center; font-size: 11px; color: rgba(255, 255, 255, 0.0); pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="player"></div>
+  <div id="catch" title="Клик — пауза, двойной клик — вернуть в vokTube"></div>
+  <div id="ui">
+    <div id="top">
+      <span id="title" data-tauri-drag-region>vokTube — мини-плеер</span>
+      <button class="btn" id="btn-close" type="button" title="Вернуть в vokTube (Esc)">✕</button>
+    </div>
+    <div id="bottom">
+      <button class="btn" id="btn-play" type="button" title="Пауза / продолжить (пробел)">▶</button>
+      <span id="time">0:00 / 0:00</span>
+      <span id="rate"></span>
+    </div>
+  </div>
+  <div id="msg"></div>
+</div>
+<script>
+'use strict';
+const invoke = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
+  ? window.__TAURI__.core.invoke.bind(window.__TAURI__.core) : null;
+const evListen = (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen)
+  ? window.__TAURI__.event.listen.bind(window.__TAURI__.event) : null;
+
+let player = null;
+let ready = false;
+let videoId = '';
+let rate = 1;
+let lastSave = 0;
+let tickTimer = null;
+let hideTimer = null;
+
+const el = (id) => document.getElementById(id);
+const wrap = el('wrap'), msg = el('msg'), titleEl = el('title'), timeEl = el('time'), rateEl = el('rate'), playBtn = el('btn-play');
+
+function fmt(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return (h > 0 ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(ss).padStart(2, '0');
+}
+function showMsg(text) { msg.textContent = text || ''; msg.classList.toggle('show', !!text); }
+
+function showControls() {
+  wrap.classList.add('controls');
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => wrap.classList.remove('controls'), 2600);
+}
+wrap.addEventListener('mousemove', showControls);
+wrap.addEventListener('mouseenter', showControls);
+
+function ensureYouTubeApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    window.onYouTubeIframeAPIReady = () => { if (!settled) { settled = true; resolve(); } };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { if (!settled) { settled = true; reject(new Error('api')); } };
+    document.head.appendChild(s);
+    setTimeout(() => { if (!settled && !(window.YT && window.YT.Player)) { settled = true; reject(new Error('timeout')); } }, 15000);
+  });
+}
+
+function destroyPlayer() {
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  if (player) { try { player.destroy(); } catch (e) { /* ignore */ } }
+  player = null;
+  ready = false;
+  el('player').innerHTML = '';
+}
+
+async function saveProgress(force) {
+  if (!player || !ready || !videoId) return;
+  const now = Date.now();
+  if (!force && now - lastSave < 2000) return;
+  lastSave = now;
+  try {
+    const pos = player.getCurrentTime() || 0;
+    const len = player.getDuration() || 0;
+    if (invoke) await invoke('history_progress', { videoId, position: pos, length: len });
+  } catch (e) { /* ignore */ }
+}
+
+function applyRate() {
+  if (!player || !ready) return;
+  try { player.setPlaybackRate(rate || 1); } catch (e) { /* ignore */ }
+}
+
+function togglePlay() {
+  if (!player || !ready) return;
+  try {
+    if (player.getPlayerState() === window.YT.PlayerState.PLAYING) player.pauseVideo();
+    else player.playVideo();
+  } catch (e) { /* ignore */ }
+  showControls();
+}
+
+function seekBy(delta) {
+  if (!player || !ready) return;
+  try {
+    const t = player.getCurrentTime() || 0;
+    const len = player.getDuration() || 0;
+    player.seekTo(Math.max(0, Math.min(len > 0 ? len - 1 : 1e9, t + delta)), true);
+  } catch (e) { /* ignore */ }
+  showControls();
+}
+
+function loadVideo(payload) {
+  if (!payload || !payload.video_id) return;
+  destroyPlayer();
+  videoId = payload.video_id;
+  rate = payload.rate || 1;
+  titleEl.textContent = payload.title || 'vokTube — мини-плеер';
+  rateEl.textContent = Math.abs(rate - 1) > 0.001 ? rate + '×' : '';
+  timeEl.textContent = '0:00 / 0:00';
+  playBtn.textContent = '▶';
+  showControls();
+  showMsg('Загрузка видео…');
+  ensureYouTubeApi().then(() => {
+    const host = el('player');
+    host.innerHTML = '';
+    const div = document.createElement('div');
+    div.id = 'yt-mini';
+    host.appendChild(div);
+    try {
+      player = new window.YT.Player('yt-mini', {
+        videoId,
+        playerVars: {
+          autoplay: 1, controls: 0, rel: 0, modestbranding: 1, playsinline: 1,
+          fs: 0, iv_load_policy: 3, hl: 'ru', enablejsapi: 1,
+          origin: window.location.origin,
+          start: Math.max(0, Math.floor(payload.start || 0)),
+        },
+        events: {
+          onReady: () => {
+            ready = true;
+            showMsg('');
+            try { player.playVideo(); } catch (e) { /* ignore */ }
+            applyRate();
+            if (tickTimer) clearInterval(tickTimer);
+            tickTimer = setInterval(updateTick, 500);
+          },
+          onStateChange: (e) => {
+            const S = window.YT.PlayerState;
+            if (e.data === S.PLAYING) { showMsg(''); applyRate(); }
+            else if (e.data === S.PAUSED) { saveProgress(true); }
+            else if (e.data === S.ENDED) { finish(); }
+          },
+          onError: () => { showMsg('Не удалось воспроизвести это видео. Закройте окно и откройте его в vokTube (кнопка «Открыть на YouTube»).'); },
+        },
+      });
+    } catch (e) {
+      showMsg('Не удалось создать плеер.');
+    }
+  }).catch(() => {
+    showMsg('Не удалось загрузить проигрыватель YouTube. Проверьте подключение к интернету.');
+  });
+}
+
+function updateTick() {
+  if (!player || !ready) return;
+  try {
+    const pos = player.getCurrentTime() || 0;
+    const len = player.getDuration() || 0;
+    timeEl.textContent = fmt(pos) + ' / ' + fmt(len);
+    playBtn.textContent = player.getPlayerState() === window.YT.PlayerState.PLAYING ? '⏸' : '▶';
+    const r = player.getPlaybackRate();
+    if (typeof r === 'number' && r > 0 && Math.abs(r - rate) > 0.01) {
+      rate = r;
+      rateEl.textContent = Math.abs(r - 1) > 0.001 ? r + '×' : '';
+    }
+  } catch (e) { /* ignore */ }
+  saveProgress(false);
+}
+
+async function returnToMain() {
+  if (player && ready) {
+    try {
+      const pos = player.getCurrentTime() || 0;
+      const len = player.getDuration() || 0;
+      if (invoke) await invoke('history_progress', { videoId, position: pos, length: len });
+    } catch (e) { /* ignore */ }
+  }
+  try { if (invoke) await invoke('mini_close'); } catch (e) { /* ignore */ }
+}
+
+function finish() {
+  // The video ended: store the end position; the main window then decides
+  // whether to start the next one (autoplay/queue/related) or show the end screen.
+  if (player && ready) {
+    try {
+      const len = player.getDuration() || 0;
+      if (invoke) invoke('history_progress', { videoId, position: len > 0 ? len : (player.getCurrentTime() || 0), length: len }).catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+  setTimeout(returnToMain, 80);
+}
+
+el('catch').addEventListener('click', togglePlay);
+el('catch').addEventListener('dblclick', returnToMain);
+el('btn-close').addEventListener('click', returnToMain);
+playBtn.addEventListener('click', togglePlay);
+
+document.addEventListener('keydown', (e) => {
+  showControls();
+  if (e.key === 'Escape') { e.preventDefault(); returnToMain(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); seekBy(-5); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); seekBy(5); }
+  else if (e.code === 'KeyM' || e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') {
+    e.preventDefault();
+    try { if (player && ready) { if (player.isMuted()) player.unMute(); else player.mute(); } } catch (err) { /* ignore */ }
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  try {
+    if (player && ready && invoke) invoke('history_progress', { videoId, position: player.getCurrentTime() || 0, length: player.getDuration() || 0 });
+  } catch (e) { /* ignore */ }
+});
+
+if (evListen) {
+  evListen('mini-load', (ev) => { loadVideo(ev.payload); }).catch(() => {});
+}
+if (invoke) {
+  invoke('mini_state').then((s) => { if (s && s.video_id) loadVideo(s); }).catch(() => {});
+}
+</script>
+</body>
+</html>

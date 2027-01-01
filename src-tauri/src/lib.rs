@@ -8,7 +8,7 @@ mod yt;
 use db::{Db, HistoryItem, QueueItem, VideoState};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use yt::{SearchPage, Video};
 
 /// Fallback data directory matching Tauri's app-data path for this identifier.
@@ -352,9 +352,129 @@ async fn web_channel_videos(channel_id: String) -> Result<google::CollectionPage
     yt::web_channel_videos(&channel_id).await
 }
 
+// ------------------------------------------------------------- mini player (PiP)
+
+#[derive(Clone, serde::Serialize)]
+struct MiniPlayerState {
+    video_id: String,
+    title: String,
+    start: f64,
+    rate: f64,
+}
+
+type MiniState = std::sync::Mutex<Option<MiniPlayerState>>;
+
+/// Opens (or re-targets) the always-on-top mini player window.
+#[tauri::command]
+async fn mini_open(
+    app: tauri::AppHandle,
+    state: State<'_, MiniState>,
+    video_id: String,
+    title: String,
+    start: f64,
+    rate: f64,
+) -> Result<(), String> {
+    let payload = MiniPlayerState {
+        video_id,
+        title,
+        start: start.max(0.0),
+        rate: if rate > 0.0 { rate } else { 1.0 },
+    };
+    {
+        let mut guard = state.lock().map_err(|_| "mini state poisoned".to_string())?;
+        *guard = Some(payload.clone());
+    }
+    // Window already exists: re-use it (it may be hidden behind other windows).
+    if let Some(win) = app.get_webview_window("mini") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit_to("mini", "mini-load", &payload);
+        return Ok(());
+    }
+    // The mini webview must use exactly the same WebView2 browser arguments as
+    // the main window: WebView2 refuses to create a second environment in the
+    // same user-data folder with different options (ERROR_INVALID_STATE).
+    let browser_args = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone());
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "mini",
+        tauri::WebviewUrl::App("mini.html".into()),
+    )
+    .title("vokTube — мини-плеер")
+    .inner_size(420.0, 236.0)
+    .min_inner_size(280.0, 158.0)
+    .decorations(false)
+    .resizable(true)
+    .always_on_top(true);
+    if let Some(args) = browser_args {
+        builder = builder.additional_browser_args(&args);
+    }
+    let win = builder.build().map_err(|e| e.to_string())?;
+    // Start in the bottom-right corner of the primary monitor.
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let w = (420.0 * scale) as i32;
+        let h = (236.0 * scale) as i32;
+        let pos = monitor.position();
+        let size = monitor.size();
+        let x = pos.x + size.width as i32 - w - (42.0 * scale) as i32;
+        let y = pos.y + size.height as i32 - h - (110.0 * scale) as i32;
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+    let _ = win.set_focus();
+    Ok(())
+}
+
+/// The mini window asks for the video it has to play (on load).
+#[tauri::command]
+fn mini_state(state: State<'_, MiniState>) -> Result<Option<MiniPlayerState>, String> {
+    let guard = state.lock().map_err(|_| "mini state poisoned".to_string())?;
+    Ok(guard.clone())
+}
+
+/// Closes the mini window and brings the main vokTube window back to the front.
+/// The main window listens for `mini-closed` and resumes playback there.
+#[tauri::command]
+fn mini_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("mini") {
+        let _ = win.close();
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(std::sync::Mutex::new(None::<MiniPlayerState>))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let app = window.app_handle().clone();
+                match window.label() {
+                    "mini" => {
+                        // playback is handed back to the main window
+                        let _ = app.emit_to("main", "mini-closed", ());
+                    }
+                    "main" => {
+                        // closing the app also closes the mini player
+                        if let Some(mini) = app.get_webview_window("mini") {
+                            let _ = mini.close();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir().unwrap_or_else(|_| data_dir());
             std::fs::create_dir_all(&dir).map_err(|e| format!("Папка данных недоступна: {e}"))?;
@@ -411,7 +531,10 @@ pub fn run() {
             web_home_feed,
             web_subscriptions_feed,
             web_subscription_channels,
-            web_channel_videos
+            web_channel_videos,
+            mini_open,
+            mini_state,
+            mini_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running vokTube");

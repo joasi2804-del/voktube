@@ -57,6 +57,24 @@ function isNearEnd(item) {
   return !!item && item.length > 0 && (item.position || 0) >= item.length - 3;
 }
 
+function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return (h > 0 ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(sec).padStart(2, '0');
+}
+
+/** Saved position for "continue watching" (from history), or null. */
+function resumeInfoFor(id) {
+  const h = (state.history || []).find((x) => x && x.id === id && x.title);
+  if (!h) return null;
+  const len = h.length || 0;
+  const pos = h.position || 0;
+  if (h.finished || len <= 0 || pos <= 3 || pos >= len - 3) return null;
+  return { position: pos, length: len };
+}
+
 function formatWatched(ts) {
   if (!ts) return '';
   const d = new Date(ts * 1000);
@@ -121,6 +139,9 @@ const state = {
   settings: { theme: 'dark', autoplay: '1' },
   theater: false,
   appFullscreen: false,
+  miniActive: false,
+  miniOpen: false,
+  playbackRate: 1,
   dbPath: '',
 
   auth: { configured: false, signed_in: false, client_id: '', has_secret: false, account: null },
@@ -181,6 +202,8 @@ async function refreshData() {
     state.searches = searches || [];
     state.settings = { theme: 'dark', autoplay: '1', ...(settings || {}) };
     state.theater = state.settings.theater === '1';
+    const rateSetting = parseFloat(state.settings.playbackRate);
+    state.playbackRate = Number.isFinite(rateSetting) && rateSetting >= 0.5 && rateSetting <= 2 ? rateSetting : 1;
     if (dbPath) state.dbPath = dbPath;
     if (authStatus) state.auth = authStatus;
     if (webSession) {
@@ -319,6 +342,7 @@ function navigate(view) {
     const appEl = document.getElementById('app');
     if (appEl) appEl.classList.remove('local-fs');
     if (wasFullscreen) setWindowFullscreen(false);
+    state.miniActive = false; // the mini window keeps playing on its own
   }
   state.backTo = null;
   state.viewToken++;
@@ -502,6 +526,7 @@ function sideVideoHtml(v, opts = {}) {
   const removeAction = opts.removeAction || '';
   const removeRow = opts.rowId != null ? ` data-row-id="${opts.rowId}"` : '';
   const sub = [v.channel, v.views].filter(Boolean).join(' · ');
+  const extra = opts.extra ? `<div class="side-extra">${esc(opts.extra)}</div>` : '';
   return `<article class="side-video" tabindex="0" role="button"${action}${rowId} data-video-id="${esc(v.id)}" aria-label="${esc(v.title)}">
     <div class="side-thumb">
       <img src="${esc(v.thumbnail || thumbFallback(v.id))}" alt="" loading="lazy" draggable="false" onerror="this.onerror=null;this.src='${thumbFallback(v.id)}'">
@@ -510,6 +535,7 @@ function sideVideoHtml(v, opts = {}) {
     <div class="side-info">
       <div class="side-title">${esc(v.title)}</div>
       <div class="side-sub">${esc(sub)}</div>
+      ${extra}
     </div>
     ${removeAction ? `<button class="side-remove" type="button" data-action="${removeAction}"${removeRow} title="Убрать">${icon('x')}</button>` : ''}
   </article>`;
@@ -726,7 +752,9 @@ function viewQueue() {
   if (!q.length) {
     return head + `<div class="empty"><div class="empty-mark">${icon('queue')}</div><h2>Очередь пуста</h2><p>Нажмите «В очередь» на странице видео — оно встанет следующим в списке.</p></div>`;
   }
-  return head + `<div class="queue-list">${q.map((item, i) => `<article class="queue-item" tabindex="0" role="button" data-action="play-queue" data-row-id="${item.row_id}" data-video-id="${esc(item.id)}" aria-label="${esc(item.title)}">
+  return head + `<div class="queue-list">${q.map((item, i) => {
+    const r = resumeInfoFor(item.id);
+    return `<article class="queue-item" tabindex="0" role="button" data-action="play-queue" data-row-id="${item.row_id}" data-video-id="${esc(item.id)}" aria-label="${esc(item.title)}">
       <div class="queue-index">${i + 1}</div>
       <div class="queue-thumb">
         <img src="${esc(item.thumbnail || thumbFallback(item.id))}" alt="" loading="lazy" draggable="false" onerror="this.onerror=null;this.src='${thumbFallback(item.id)}'">
@@ -735,9 +763,11 @@ function viewQueue() {
       <div class="queue-info">
         <div class="queue-title">${esc(item.title)}</div>
         <div class="queue-sub">${esc([item.channel, item.duration].filter(Boolean).join(' · '))}</div>
+        ${r ? `<div class="queue-extra">${icon('play')} Продолжить с ${formatClock(r.position)}</div>` : ''}
       </div>
       <button class="queue-remove" type="button" data-action="queue-remove" data-row-id="${item.row_id}" title="Убрать из очереди">${icon('x')}</button>
-    </article>`).join('')}</div>`;
+    </article>`;
+  }).join('')}</div>`;
 }
 
 /* ---------------------------------------------------------- view: settings */
@@ -840,7 +870,7 @@ function viewSettings() {
     </section>
     <section class="panel">
       <h2>О приложении</h2>
-      <p class="about-line"><b>vokTube 0.4.3</b> — настольный плеер YouTube. Интерфейс и логика написаны на Rust (Tauri 2 + SQLite), поиск идёт через веб-эндпоинт YouTube, а воспроизведение — через официальный встроенный проигрыватель YouTube. Вход в Google необязателен: без него доступны поиск, история, «Смотреть позже», «Понравившиеся» и очередь; после быстрого входа появляются персональные рекомендации и подписки, а расширенная OAuth-привязка добавляет ваши плейлисты и кнопку «Подписаться».</p>
+      <p class="about-line"><b>vokTube 0.5.0</b> — настольный плеер YouTube. Интерфейс и логика написаны на Rust (Tauri 2 + SQLite), поиск идёт через веб-эндпоинт YouTube, а воспроизведение — через официальный встроенный проигрыватель YouTube. Вход в Google необязателен: без него доступны поиск, история, «Смотреть позже», «Понравившиеся» и очередь; после быстрого входа появляются персональные рекомендации и подписки, а расширенная OAuth-привязка добавляет ваши плейлисты и кнопку «Подписаться».</p>
       <p class="about-line">База данных</p>
       <div class="about-path">${esc(state.dbPath || '—')}</div>
     </section>
@@ -1325,6 +1355,7 @@ function viewWatch() {
           <div class="player-overlay" id="player-overlay"><div class="spinner"></div><span>Загрузка плеера…</span></div>
           <button class="local-fs-exit" id="local-fs-exit" type="button" data-action="toggle-fullscreen" title="Выйти из полноэкранного режима (Esc)" ${state.appFullscreen ? '' : 'hidden'}>${icon('x')}<span>Свернуть</span></button>
           <button class="player-fs-btn" id="player-fs-btn" type="button" data-action="toggle-fullscreen" title="${state.appFullscreen ? 'Свернуть (Esc)' : 'Во весь экран (F)'}" aria-label="Во весь экран">${icon('expand')}</button>
+          ${state.miniActive ? `<div class="mini-inplayer"><div class="mini-inplayer-title">Видео играет в мини-плеере</div><div class="mini-inplayer-sub">Окно «vokTube — мини-плеер» остаётся поверх других окон. Закройте его или нажмите «Вернуть в окно».</div><button class="btn primary small" type="button" data-action="mini-return">${icon('pip')} Вернуть в окно</button></div>` : (state.videoEnded && !state.player ? `<div class="mini-inplayer"><div class="mini-inplayer-title">Видео закончилось</div><div class="mini-inplayer-sub">Автовоспроизведение выключено.</div><button class="btn ghost small" type="button" data-action="retry-player">${icon('refresh')} Смотреть снова</button></div>` : '')}
         </div>
         <h1 class="watch-title">${esc(v.title)}</h1>
         <div class="watch-meta">
@@ -1342,6 +1373,8 @@ function viewWatch() {
             <button class="action" type="button" data-action="add-queue" title="В очередь">${icon('plus')}<span>В очередь</span></button>
             <button class="action${state.theater ? ' active' : ''}" id="btn-theater" type="button" data-action="toggle-theater" title="Режим кинотеатра (T)">${icon('theater')}<span>Кинотеатр</span></button>
             <button class="action${state.appFullscreen ? ' active' : ''}" id="btn-fullscreen" type="button" data-action="toggle-fullscreen" title="Во весь экран приложения (F)">${icon('expand')}<span>${state.appFullscreen ? 'Свернуть' : 'Во весь экран'}</span></button>
+            <button class="action${state.miniActive ? ' active' : ''}" id="btn-mini" type="button" data-action="mini-player" title="Мини-плеер — отдельное окно поверх других окон">${icon('pip')}<span>${state.miniActive ? 'Закрыть мини' : 'Мини-плеер'}</span></button>
+            <select class="action rate-select" id="playback-rate" data-role="playback-rate" title="Скорость воспроизведения" aria-label="Скорость воспроизведения">${[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => `<option value="${r}"${Math.abs(r - state.playbackRate) < 0.01 ? ' selected' : ''}>${r}×</option>`).join('')}</select>
             <button class="action icon-only" type="button" data-action="copy" title="Скопировать ссылку">${icon('link')}</button>
             <button class="action icon-only" type="button" data-action="external" title="Открыть на YouTube">${icon('external')}</button>
           </div>
@@ -1389,9 +1422,13 @@ function renderQueueMini() {
     el.innerHTML = `<div class="side-empty">Очередь пуста. Нажмите «В очередь», чтобы добавить следующее видео.</div>`;
     return;
   }
-  el.innerHTML = state.queue.slice(0, 4).map((item) =>
-    sideVideoHtml(item, { action: 'play-queue', rowId: item.row_id, removeAction: 'queue-remove' })
-  ).join('') + (state.queue.length > 4 ? `<div class="side-empty">И ещё ${state.queue.length - 4} в очереди…</div>` : '');
+  el.innerHTML = state.queue.slice(0, 4).map((item) => {
+    const r = resumeInfoFor(item.id);
+    return sideVideoHtml(item, {
+      action: 'play-queue', rowId: item.row_id, removeAction: 'queue-remove',
+      extra: r ? `Продолжить с ${formatClock(r.position)}` : '',
+    });
+  }).join('') + (state.queue.length > 4 ? `<div class="side-empty">И ещё ${state.queue.length - 4} в очереди…</div>` : '');
 }
 
 function updateWatchButtons() {
@@ -1529,6 +1566,7 @@ function onPlayerReady() {
   state.lastSavedAt = Date.now();
   setOverlay('');
   try { state.player.playVideo(); } catch (e) { /* autoplay may be blocked */ }
+  applyPlaybackRate();
   startTick();
 }
 
@@ -1537,6 +1575,7 @@ function onPlayerStateChange(e) {
   if (e.data === S.PLAYING) {
     state.videoEnded = false;
     setOverlay('');
+    applyPlaybackRate();
     startTick();
   } else if (e.data === S.PAUSED) {
     stopTick();
@@ -1570,6 +1609,7 @@ function startTick() {
         state.lastSavedAt = now;
         saveProgress(pos, len);
       }
+      syncRateFromPlayer();
     } catch (e) { /* player not ready */ }
   }, 1000);
 }
@@ -1581,10 +1621,19 @@ function stopTick() {
   }
 }
 
+function rememberProgress(videoId, pos, len) {
+  const h = (state.history || []).find((x) => x && x.id === videoId);
+  if (!h) return;
+  h.position = pos;
+  h.length = len || h.length || 0;
+  h.finished = h.length > 0 && pos >= h.length - 1;
+}
+
 function saveProgress(pos, len) {
   const v = state.current;
   if (!v) return;
   call('history_progress', { videoId: v.id, position: pos || 0, length: len || 0 }).catch(() => {});
+  rememberProgress(v.id, pos || 0, len || 0);
 }
 
 function flushProgress() {
@@ -1598,14 +1647,8 @@ function flushProgress() {
   }
 }
 
-async function onVideoEnded() {
-  const v = state.current;
-  if (!v) return;
-  try {
-    const len = state.player ? state.player.getDuration() || 0 : 0;
-    const pos = len > 0 ? len : state.player ? state.player.getCurrentTime() || 0 : 0;
-    await call('history_progress', { videoId: v.id, position: pos, length: len });
-  } catch (e) { /* ignore */ }
+/** What to play after the video ended (autoplay): next queue item or a related video. */
+async function advanceAfterVideoEnded(v) {
   if (state.settings.autoplay !== '1') return;
   const stillHere = () => state.view.name === 'watch' && state.current && state.current.id === v.id;
 
@@ -1619,8 +1662,20 @@ async function onVideoEnded() {
     openVideo(videoFromRecord(next));
     return;
   }
-  const related = state.related.find((x) => x.id !== v.id);
+  const related = (state.related || []).find((x) => x.id !== v.id);
   if (related && stillHere()) openVideo(related);
+}
+
+async function onVideoEnded() {
+  const v = state.current;
+  if (!v) return;
+  try {
+    const len = state.player ? state.player.getDuration() || 0 : 0;
+    const pos = len > 0 ? len : state.player ? state.player.getCurrentTime() || 0 : 0;
+    await call('history_progress', { videoId: v.id, position: pos, length: len });
+    rememberProgress(v.id, pos, len);
+  } catch (e) { /* ignore */ }
+  await advanceAfterVideoEnded(v);
 }
 
 /* -------------------------------------------------------------- open video */
@@ -1629,6 +1684,13 @@ async function openVideo(input) {
   const initial = typeof input === 'string' ? { id: input } : { ...input };
   const targetId = initial.id;
   if (!targetId) return;
+
+  // Opening a video in the main window takes playback back from the mini window.
+  if (state.miniOpen) {
+    state.miniOpen = false;
+    state.miniActive = false;
+    try { await call('mini_close'); } catch (e) { /* ignore */ }
+  }
 
   const wasWatch = state.view.name === 'watch';
   if (wasWatch) {
@@ -1870,7 +1932,9 @@ async function playQueueRow(rowId) {
     state.queue = await call('queue_remove', { rowId });
     updateQueueBadge();
   } catch (e) { /* ignore */ }
+  const r = resumeInfoFor(item.id);
   openVideo(videoFromRecord(item));
+  if (r) toast(`Продолжаем с ${formatClock(r.position)}`);
 }
 
 async function copyCurrentLink() {
@@ -1923,6 +1987,163 @@ function toggleLocalFullscreen() {
   const appEl = document.getElementById('app');
   if (appEl) appEl.classList.toggle('local-fs', state.appFullscreen);
   setWindowFullscreen(state.appFullscreen);
+}
+
+/* ----------------------------------------------------- playback speed & keys */
+
+const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function applyPlaybackRate() {
+  if (!state.player || !state.playerReady) return;
+  try { state.player.setPlaybackRate(state.playbackRate || 1); } catch (e) { /* ignore */ }
+}
+
+function setPlaybackRateUI(rate) {
+  const r = PLAYBACK_RATES.includes(rate) ? rate : 1;
+  state.playbackRate = r;
+  applyPlaybackRate();
+  call('setting_set', { key: 'playbackRate', value: String(r) }).catch(() => {});
+  const sel = document.getElementById('playback-rate');
+  if (sel && Math.abs(parseFloat(sel.value) - r) > 0.001) sel.value = String(r);
+  toast(`Скорость ${r}×`);
+}
+
+function syncRateFromPlayer() {
+  if (!state.player || !state.playerReady) return;
+  try {
+    const r = state.player.getPlaybackRate();
+    if (typeof r === 'number' && r > 0 && Math.abs(r - state.playbackRate) > 0.01 && PLAYBACK_RATES.includes(r)) {
+      state.playbackRate = r;
+      const sel = document.getElementById('playback-rate');
+      if (sel) sel.value = String(r);
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function playerKeyGuard(e) {
+  const t = e.target;
+  if (!t || !t.tagName) return { typing: false, control: false };
+  const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
+  const control = !!(t.closest && t.closest('button, a, select, [role="button"], [contenteditable="true"]'));
+  return { typing, control };
+}
+
+function togglePlayPause() {
+  if (!state.player || !state.playerReady) return;
+  try {
+    const S = window.YT.PlayerState;
+    if (state.player.getPlayerState() === S.PLAYING) state.player.pauseVideo();
+    else state.player.playVideo();
+  } catch (e) { /* ignore */ }
+}
+
+function seekPlayerBy(delta) {
+  if (!state.player || !state.playerReady) return;
+  try {
+    const cur = state.player.getCurrentTime() || 0;
+    const len = state.player.getDuration() || 0;
+    const target = Math.max(0, Math.min(len > 0 ? len - 1 : 1e9, cur + delta));
+    state.player.seekTo(target, true);
+    toast(`${delta > 0 ? '+5 с' : '−5 с'} · ${formatClock(target)}`);
+  } catch (e) { /* ignore */ }
+}
+
+function togglePlayerMute() {
+  if (!state.player || !state.playerReady) return;
+  try {
+    if (state.player.isMuted()) state.player.unMute(); else state.player.mute();
+    toast(state.player.isMuted() ? 'Звук выключен' : 'Звук включён');
+  } catch (e) { /* ignore */ }
+}
+
+function changePlayerVolume(delta) {
+  if (!state.player || !state.playerReady) return;
+  try {
+    if (state.player.isMuted()) state.player.unMute();
+    const cur = state.player.getVolume();
+    const next = Math.max(0, Math.min(100, Math.round((cur || 0) + delta)));
+    state.player.setVolume(next);
+    toast(`Громкость ${next}%`);
+  } catch (e) { /* ignore */ }
+}
+
+/* ---------------------------------------------------------------- mini player */
+
+async function openMiniPlayer() {
+  if (state.view.name !== 'watch' || !state.current) return;
+  if (state.miniOpen) {
+    call('mini_open', {
+      videoId: state.current.id,
+      title: state.current.title || '',
+      start: state.videoState && state.videoState.position ? state.videoState.position : 0,
+      rate: state.playbackRate || 1,
+    }).catch(() => {});
+    return;
+  }
+  if (!state.player || !state.playerReady) { toast('Плеер ещё загружается…'); return; }
+  if (state.appFullscreen) toggleLocalFullscreen();
+  const v = state.current;
+  let pos = 0;
+  let len = 0;
+  try { pos = state.player.getCurrentTime() || 0; len = state.player.getDuration() || 0; } catch (e) { /* ignore */ }
+  // Save the position first: the mini window continues exactly from here.
+  try { await call('history_progress', { videoId: v.id, position: pos, length: len }); } catch (e) { /* ignore */ }
+  rememberProgress(v.id, pos, len);
+  stopTick();
+  destroyPlayer();
+  state.miniOpen = true;
+  state.miniActive = true;
+  render();
+  try {
+    await call('mini_open', { videoId: v.id, title: v.title || '', start: pos, rate: state.playbackRate || 1 });
+  } catch (e) {
+    state.miniOpen = false;
+    state.miniActive = false;
+    render();
+    toast('Не удалось открыть мини-плеер: ' + (e.message || e), 'error');
+    openVideo(v);
+  }
+}
+
+function toggleMiniPlayer() {
+  if (state.miniActive) { requestMiniClose(); return; }
+  openMiniPlayer();
+}
+
+/** Asks the mini window to close; the main window resumes playback on `mini-closed`. */
+function requestMiniClose() {
+  if (!state.miniOpen) return;
+  call('mini_close').catch(() => {});
+}
+
+async function onMiniClosed() {
+  if (!state.miniOpen) return;
+  state.miniOpen = false;
+  const wasActive = state.miniActive;
+  state.miniActive = false;
+  if (!wasActive) {
+    // The main window navigated away while the mini player was running:
+    // just refresh history/queue data ("continue from" marks).
+    try {
+      await refreshData();
+      if (['queue', 'library', 'home'].includes(state.view.name)) render();
+    } catch (e) { /* ignore */ }
+    return;
+  }
+  if (state.view.name !== 'watch' || !state.current) { render(); return; }
+  const v = state.current;
+  let vs = { position: 0, length: 0, finished: false };
+  try { vs = (await call('video_state', { videoId: v.id })) || vs; } catch (e) { /* ignore */ }
+  state.videoState = vs;
+  const finished = !!vs.finished || (vs.length > 0 && vs.position >= vs.length - 3);
+  if (finished) {
+    state.videoEnded = true;
+    render();
+    if (state.settings.autoplay === '1') await advanceAfterVideoEnded(v);
+    return;
+  }
+  // Back to the main window: re-open at the position saved by the mini player.
+  openVideo({ ...v });
 }
 
 async function openCurrentExternal() {
@@ -2208,6 +2429,8 @@ async function handleAction(action, el) {
     case 'add-queue': addCurrentToQueue(); break;
     case 'copy': copyCurrentLink(); break;
     case 'external': openCurrentExternal(); break;
+    case 'mini-player': toggleMiniPlayer(); break;
+    case 'mini-return': requestMiniClose(); break;
     case 'retry-player': if (state.current) openVideo(state.current); break;
     case 'reload-related': if (state.current) loadRelated(state.viewToken, state.current.id); break;
 
@@ -2470,6 +2693,8 @@ function bindEvents() {
     if (el) handleSettingInput(el);
   });
   viewEl.addEventListener('change', (e) => {
+    const rateEl = e.target.closest('[data-role="playback-rate"]');
+    if (rateEl) { setPlaybackRateUI(parseFloat(rateEl.value)); return; }
     const fileEl = e.target.closest('[data-role="bg-file"]');
     if (fileEl) {
       const f = fileEl.files && fileEl.files[0];
@@ -2557,6 +2782,29 @@ function bindEvents() {
         toggleLocalFullscreen();
       }
     }
+    if (state.view.name === 'watch' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const g = playerKeyGuard(e);
+      if (!g.typing) {
+        if (e.code === 'Space' || e.key === ' ') {
+          if (!g.control) { e.preventDefault(); togglePlayPause(); }
+        } else if (e.key === 'ArrowLeft' && !g.control) {
+          e.preventDefault();
+          seekPlayerBy(-5);
+        } else if (e.key === 'ArrowRight' && !g.control) {
+          e.preventDefault();
+          seekPlayerBy(5);
+        } else if (e.code === 'KeyM' || e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') {
+          e.preventDefault();
+          togglePlayerMute();
+        } else if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          changePlayerVolume(5);
+        } else if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          changePlayerVolume(-5);
+        }
+      }
+    }
   });
 
   window.addEventListener('beforeunload', () => flushProgress());
@@ -2577,6 +2825,10 @@ async function init() {
   applyTheme();
   bindTitlebar();
   bindEvents();
+  const tauriEvents = window.__TAURI__ && window.__TAURI__.event;
+  if (tauriEvents && tauriEvents.listen) {
+    tauriEvents.listen('mini-closed', () => { onMiniClosed(); }).catch(() => {});
+  }
   await refreshData();
   updateNav();
   render();
